@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Камера" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+    <title>Камера</title>
+  </head>
+  <body>
+    <div id="app">
+      <main class="camera" id="cameraScreen">
+        <div class="preview-wrap" id="previewWrap">
+          <video id="cameraVideo" autoplay muted playsinline></video>
+          <div class="preview-shade top"></div>
+          <div class="preview-shade bottom"></div>
+          <div class="flash" id="flash"></div>
+          <div class="focus-ring" id="focusRing"></div>
+          <div class="capture-glow" id="captureGlow"></div>
+        </div>
+        <div class="status-area" aria-hidden="true"></div>
+        <header class="topbar">
+          <button type="button" class="icon-button" id="flashButton" aria-label="Вспышка выключена"><svg viewBox="0 0 24 24"><path d="M13.5 2 4.5 13h6l-1 9 10-12h-6l1-8Z"/></svg><span class="slash"></span></button>
+          <span class="top-title" id="topTitle">КАМЕРА</span>
+          <button type="button" class="icon-button" id="gridButton" aria-label="Сетка"><svg viewBox="0 0 24 24"><path d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18"/></svg></button>
+        </header>
+        <div class="grid-overlay" id="gridOverlay" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="zoom-selector"><button type="button" class="zoom-pill active" data-zoom="1">1×</button><button type="button" class="zoom-pill" data-zoom="2">2×</button></div>
+        <section class="controls">
+          <div class="mode-strip" id="modeStrip" aria-label="Режим съёмки">
+            <button type="button" data-mode="video">ВИДЕО</button>
+            <button type="button" data-mode="photo" class="selected">ФОТО</button>
+            <button type="button" data-mode="portrait">ПОРТРЕТ</button>
+          </div>
+          <div class="capture-row">
+            <button type="button" class="thumbnail" id="galleryButton" aria-label="Открыть галерею"><span class="thumbnail-placeholder"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM6 15l4-4 3 3 2-2 4 4"/></svg></span><img id="lastImage" alt="" hidden /></button>
+            <button type="button" class="shutter" id="shutterButton" aria-label="Сделать фото"><span></span></button>
+            <button type="button" class="flip-button" id="flipButton" aria-label="Переключить камеру, удерживайте для настроек"><svg viewBox="0 0 24 24"><path d="M20.2 11A8.3 8.3 0 0 0 5.8 5.8L3.5 8M3.5 8V3.8M3.5 8h4.2M3.8 13A8.3 8.3 0 0 0 18.2 18.2l2.3-2.3m0 0v4.3m0-4.3h-4.2"/></svg></button>
+          </div>
+          <div class="home-spacer"></div>
+        </section>
+        <div class="error-card" id="errorCard" hidden><h1>Камера недоступна</h1><p id="errorMessage"></p><button id="retryButton" type="button">Повторить</button></div>
+        <div class="ready-indicator" id="readyIndicator">Подготовка обработки…</div>
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      </main>
+      <section class="gallery" id="galleryScreen" hidden aria-label="Галерея">
+        <header class="gallery-bar"><button type="button" id="galleryClose">Готово</button><span id="galleryCounter"></span><button type="button" id="shareButton" aria-label="Поделиться"><svg viewBox="0 0 24 24"><path d="M12 16V2m0 0L7 7m5-5 5 5M5 12v9h14v-9"/></svg></button></header>
+        <div class="gallery-stage" id="galleryStage"><img id="galleryImage" alt="Сделанная фотография" /><video id="galleryVideo" controls playsinline hidden></video></div>
+        <footer class="gallery-footer"><span id="galleryDate"></span><button type="button" id="deleteButton" aria-label="Удалить снимок"><svg viewBox="0 0 24 24"><path d="M4 6h16M9 6V4h6v2m-9 0 1 15h10l1-15M10 10v7m4-7v7"/></svg></button></footer>
+      </section>
+      <section class="settings" id="settingsScreen" hidden aria-label="Скрытые настройки">
+        <header><button type="button" id="settingsClose">Готово</button><h1>Настройки эффектов</h1></header>
+        <div class="settings-scroll">
+          <div class="settings-group"><label class="switch-row"><span>Эффекты</span><input id="effectsEnabled" type="checkbox" checked /><i></i></label><p>Обработка применяется только к сохранённым фотографиям.</p></div>
+          <div class="settings-group"><label class="switch-row"><span>Случайный режим</span><input id="randomMode" type="checkbox" checked /><i></i></label><label class="select-row">Эффект<select id="effectSelect"></select></label></div>
+          <div class="settings-group"><label class="range-row">Интенсивность <strong id="intensityValue">70%</strong><input id="intensity" type="range" min="0" max="100" value="70" /></label><label class="select-row">Количество эффектов<select id="effectCount"><option value="1">1</option><option value="2">2</option><option value="3" selected>До 3</option></select></label><label class="select-row">Обрабатывать лица<select id="facesMode"><option value="all">Все</option><option value="one">Одно случайное</option></select></label></div>
+          <div class="settings-group"><button class="danger-row" type="button" id="clearGallery">Очистить галерею</button></div>
+          <p class="privacy-note">Фотографии и видео хранятся только в этом приложении на устройстве.</p>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
