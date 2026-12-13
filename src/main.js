@@ -231,9 +231,9 @@ async function takePhoto() {
     let hasFace = false;
     if (useEffects) {
       const result = state.landmarker.detectForVideo(original, Math.max(performance.now(), state.lastDetection + 1));
-      const { zones, blemish } = buildFaceEffects(result.faceLandmarks ?? [], settings.intensity / 100, settings.faces === 'one');
+      const { zones } = buildFaceEffects(result.faceLandmarks ?? [], settings.intensity / 100, settings.faces === 'one');
       hasFace = zones.length > 0;
-      if (hasFace) output = state.warper.render(original, zones, blemish);
+      if (hasFace) output = state.warper.render(original, zones);
     }
     const blob = await canvasBlob(output);
     await saveCapture({ id: crypto.randomUUID(), created: Date.now(), type: 'photo', blob });

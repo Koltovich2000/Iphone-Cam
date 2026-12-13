@@ -1,4 +1,4 @@
-const MAX_ZONES = 10;
+const MAX_ZONES = 20;
 
 const vertexSource = `
 attribute vec2 aPosition;
@@ -15,8 +15,7 @@ uniform sampler2D uImage;
 uniform int uCount;
 uniform vec4 uZone[${MAX_ZONES}];
 uniform float uPower[${MAX_ZONES}];
-uniform vec4 uBlemish;
-uniform float uBlemishStrength;
+uniform vec2 uShift[${MAX_ZONES}];
 void main() {
   vec2 uv = vUv;
   for (int i = 0; i < ${MAX_ZONES}; i++) {
@@ -27,22 +26,10 @@ void main() {
     if (r2 < 1.0) {
       float fade = (1.0 - r2) * (1.0 - r2);
       uv -= (uv - z.xy) * (uPower[i] * fade) * vec2(1.0, 0.34);
+      uv -= uShift[i] * fade;
     }
   }
-  vec4 color = texture2D(uImage, clamp(uv, 0.001, 0.999));
-  if (uBlemishStrength > 0.0) {
-    vec2 p = (uv - uBlemish.xy) / max(uBlemish.zw, vec2(0.001));
-    float r2 = dot(p, p);
-    if (r2 < 1.0) {
-      float edge = 1.0 - smoothstep(0.05, 1.0, r2);
-      float raised = 1.0 - smoothstep(0.015, 0.3, r2);
-      float tip = 1.0 - smoothstep(0.006, 0.045, dot(p - vec2(-0.09, 0.11), p - vec2(-0.09, 0.11)));
-      vec3 tint = color.rgb * vec3(1.10, 0.55, 0.54) + vec3(0.18, 0.015, 0.025);
-      color.rgb = mix(color.rgb, tint, uBlemishStrength * (edge * 0.48 + raised * 0.28));
-      color.rgb = mix(color.rgb, vec3(0.99, 0.83, 0.72), uBlemishStrength * tip * 0.40);
-    }
-  }
-  gl_FragColor = color;
+  gl_FragColor = texture2D(uImage, clamp(uv, 0.001, 0.999));
 }`;
 
 function compile(gl, kind, source) {
@@ -73,9 +60,8 @@ export class FaceWarper {
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
     this.zoneLocation = gl.getUniformLocation(program, 'uZone[0]');
     this.powerLocation = gl.getUniformLocation(program, 'uPower[0]');
+    this.shiftLocation = gl.getUniformLocation(program, 'uShift[0]');
     this.countLocation = gl.getUniformLocation(program, 'uCount');
-    this.blemishLocation = gl.getUniformLocation(program, 'uBlemish');
-    this.blemishStrengthLocation = gl.getUniformLocation(program, 'uBlemishStrength');
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -85,7 +71,7 @@ export class FaceWarper {
     gl.uniform1i(gl.getUniformLocation(program, 'uImage'), 0);
   }
 
-  render(source, zones, blemish = null) {
+  render(source, zones) {
     const gl = this.gl;
     this.canvas.width = source.width;
     this.canvas.height = source.height;
@@ -94,18 +80,16 @@ export class FaceWarper {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     const zoneData = new Float32Array(MAX_ZONES * 4);
     const powerData = new Float32Array(MAX_ZONES);
+    const shiftData = new Float32Array(MAX_ZONES * 2);
     zones.slice(0, MAX_ZONES).forEach((z, i) => {
       zoneData.set([z.x, 1 - z.y, z.rx, z.ry], i * 4);
       powerData[i] = z.power;
+      shiftData.set([z.dx ?? 0, -(z.dy ?? 0)], i * 2);
     });
     gl.uniform4fv(this.zoneLocation, zoneData);
     gl.uniform1fv(this.powerLocation, powerData);
+    gl.uniform2fv(this.shiftLocation, shiftData);
     gl.uniform1i(this.countLocation, Math.min(zones.length, MAX_ZONES));
-    gl.uniform1f(this.blemishStrengthLocation, blemish?.strength ?? 0);
-    if (blemish) {
-      const verticalRadius = blemish.radius * source.width / source.height;
-      gl.uniform4f(this.blemishLocation, blemish.x, 1 - blemish.y, blemish.radius, verticalRadius);
-    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return this.canvas;
   }
@@ -151,7 +135,7 @@ export function faceGuideBounds(faces, frame, source, { mirror, contain, zoom })
 }
 
 export function buildFaceEffects(faces, intensity, singleFace) {
-  if (intensity <= 0 || !faces.length) return { zones: [], blemish: null };
+  if (intensity <= 0 || !faces.length) return { zones: [] };
   const strength = Math.min(1, intensity);
   const measured = faces.map((marks) => {
     const width = distance(marks[234], marks[454]);
@@ -161,17 +145,41 @@ export function buildFaceEffects(faces, intensity, singleFace) {
 
   const main = measured[0];
   const targets = singleFace ? [main] : measured;
-  const zones = targets.flatMap(({ marks, width, height }) => [
-    interpolate(marks[205], marks[234], .28),
-    interpolate(marks[425], marks[454], .28)
-  ].map((center) => ({
-    ...center, rx: width * .34, ry: height * .25, power: .57 * strength
-  })));
+  const zones = targets.flatMap(({ marks, width, height }) => {
+    const cheeks = [
+      interpolate(marks[205], marks[234], .28),
+      interpolate(marks[425], marks[454], .28)
+    ].map((center) => ({
+      ...center, rx: width * .34, ry: height * .25, power: .57 * strength
+    }));
+    return [...cheeks, ...eyeShiftZones(marks, strength)];
+  });
 
-  const { marks, width } = main;
-  const cheek = marks[205].z <= marks[425].z ? 205 : 425;
-  const edge = cheek === 205 ? 234 : 454;
-  const position = interpolate(marks[cheek], marks[edge], .23);
-  const blemish = { ...position, radius: width * (.031 + .015 * strength), strength };
-  return { zones, blemish };
+  return { zones };
+}
+
+function eyeShiftZones(marks, strength) {
+  const eyes = [
+    { outer: 33, inner: 133, top: 159, bottom: 145, iris: 468 },
+    { outer: 263, inner: 362, top: 386, bottom: 374, iris: 473 }
+  ];
+  const zones = [];
+  for (const eye of eyes) {
+    const outer = marks[eye.outer];
+    const inner = marks[eye.inner];
+    const top = marks[eye.top];
+    const bottom = marks[eye.bottom];
+    const iris = marks[eye.iris];
+    if (!outer || !inner || !top || !bottom || !iris) continue;
+    const width = distance(outer, inner);
+    const opening = distance(top, bottom);
+    // Closed eyes and oblique views do not provide enough visible iris to shift.
+    if (width <= 0 || opening < width * .12) continue;
+    const dx = (inner.x - outer.x) * .045 * strength;
+    const dy = (inner.y - outer.y) * .045 * strength;
+    const rx = Math.max(width * .29, opening * .55);
+    const ry = Math.max(opening * .55, width * .08);
+    zones.push({ x: iris.x + dx, y: iris.y + dy, rx, ry, power: 0, dx, dy });
+  }
+  return zones;
 }

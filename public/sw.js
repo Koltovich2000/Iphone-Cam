@@ -1,4 +1,4 @@
-const VERSION = 'camera-v5';
+const VERSION = 'camera-v10';
 const CORE = [
   '/', '/manifest.webmanifest?v=2', '/icons/icon-180.png?v=2', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2',
   '/models/face_landmarker.task',
