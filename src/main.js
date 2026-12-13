@@ -1,5 +1,6 @@
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { FaceWarper, buildFaceEffects, faceGuideBounds } from './warp.js';
+import { setupPhotoViewer } from './gallery-zoom.js';
 import { saveCapture, listCaptures, deleteCapture, clearCaptures, toggleCaptureFavorite } from './storage.js';
 import './camera.css';
 import './style.css';
@@ -367,6 +368,7 @@ function showGalleryItem() {
   state.galleryUrl = URL.createObjectURL(item.blob);
   galleryImage.hidden = item.type === 'video';
   galleryVideo.hidden = item.type !== 'video';
+  photoViewer.setPhoto(item.type === 'photo');
   if (item.type === 'video') { galleryVideo.src = state.galleryUrl; galleryVideo.load(); }
   else galleryImage.src = state.galleryUrl;
   $('galleryCounter').textContent = `${state.gallery.length - state.galleryIndex} / ${state.gallery.length}`;
@@ -391,6 +393,7 @@ function openGallery() {
 }
 
 function closeGallery() {
+  photoViewer.setPhoto(false);
   $('galleryVideo').pause();
   $('galleryVideo').removeAttribute('src');
   $('galleryVideo').load();
@@ -473,19 +476,6 @@ function setupGallery() {
       else { renderFilmstrip(); showGalleryItem(); }
     } catch { showGalleryMessage('Не удалось удалить файл'); }
   });
-  let touchStart;
-  $('galleryStage').addEventListener('touchstart', (event) => {
-    touchStart = event.target.closest('video') || event.touches.length !== 1 ? null : event.changedTouches[0];
-  }, { passive: true });
-  $('galleryStage').addEventListener('touchend', (e) => {
-    if (!touchStart) return;
-    const { clientX, clientY } = e.changedTouches[0];
-    const distance = clientX - touchStart.clientX;
-    const verticalDistance = clientY - touchStart.clientY;
-    touchStart = null;
-    if (Math.abs(distance) < 45 || Math.abs(distance) < Math.abs(verticalDistance)) return;
-    selectGalleryItem(state.galleryIndex + (distance < 0 ? -1 : 1));
-  }, { passive: true });
   $('galleryScreen').addEventListener('keydown', (event) => {
     if ($('galleryDetails').open || event.target.closest('video')) return;
     if (event.key === 'ArrowLeft') selectGalleryItem(state.galleryIndex + 1);
@@ -707,6 +697,9 @@ function pressShutter() {
 }
 
 setupSettings();
+const photoViewer = setupPhotoViewer($('galleryStage'), $('galleryImage'), (distance) => {
+  selectGalleryItem(state.galleryIndex + (distance < 0 ? -1 : 1));
+});
 setupGallery();
 setupCameraControls();
 refreshGallery().catch(console.error);
