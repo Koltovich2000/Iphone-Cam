@@ -19,6 +19,7 @@
             <video id="cameraVideo" autoplay muted playsinline></video>
             <div class="preview-shade"></div>
             <div class="grid-overlay visible" id="gridOverlay" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <div class="face-guide" id="faceGuide" aria-hidden="true" hidden></div>
             <div class="flash" id="flash"></div>
             <div class="focus-ring" id="focusRing"></div>
             <div class="capture-glow" id="captureGlow"></div>
@@ -27,6 +28,7 @@
             <div class="camera-tools" id="cameraTools" role="group" aria-label="Параметры кадра">
               <button type="button" class="icon-button" id="flashButton" aria-label="Подсветка" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4.5 13h6l-1 9 10-12h-6l1-8Z"/></svg></button>
               <button type="button" class="icon-button" id="gridButton" aria-label="Сетка" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18m6-18v18M3 9h18M3 15h18"/></svg></button>
+              <button type="button" class="icon-button" id="faceGuideButton" aria-label="Рамка лица" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m6-5h.01m5.99 0h.01M9 14c1.6 2 4.4 2 6 0"/></svg></button>
               <button type="button" class="icon-button ratio-button" id="ratioButton" aria-label="Формат кадра 3 к 4">3:4</button>
             </div>
             <span class="top-title" id="topTitle" hidden></span>
@@ -41,6 +43,7 @@
             <button type="button" class="zoom-pill" id="frontWideButton" aria-label="Широкий угол передней камеры, 0,5" aria-pressed="false">0,5</button>
           </div>
           <span class="countdown" id="countdown" role="status" hidden></span>
+          <div class="ready-indicator" id="readyIndicator">Подготовка обработки…</div>
         </div>
         <section class="controls" aria-label="Управление камерой">
           <div class="capture-row">
@@ -64,7 +67,6 @@
           </div>
         </section>
         <div class="error-card" id="errorCard" hidden><h1>Камера недоступна</h1><p id="errorMessage"></p><button id="retryButton" type="button">Повторить</button></div>
-        <div class="ready-indicator" id="readyIndicator">Подготовка обработки…</div>
         <div class="toast" id="toast" role="status" aria-live="polite"></div>
       </main>
       <section class="gallery" id="galleryScreen" hidden aria-label="Галерея">

@@ -20,15 +20,23 @@ try {
   const top = context.getImageData(50, 5, 1, 1).data;
   const bottom = context.getImageData(50, 95, 1, 1).data;
   if (!(top[1] < 30 && bottom[1] > 220)) throw new Error(`Неверная ориентация: ${top[1]} / ${bottom[1]}`);
-  context.drawImage(warper.render(source, [{ x: .5, y: .5, rx: .45, ry: .45, power: .6, kind: 0 }]), 0, 0);
+  context.drawImage(warper.render(source, [{ x: .5, y: .5, rx: .45, ry: .45, power: .6 }]), 0, 0);
   const warped = context.getImageData(65, 50, 1, 1).data;
   if (!(warped[0] < 162)) throw new Error(`Деформация не применена: ${warped[0]}`);
+  const spot = { x: .3, y: .55, radius: .11, strength: .8 };
+  context.drawImage(warper.render(source, [], spot), 0, 0);
+  const red = context.getImageData(30, 55, 1, 1).data[0];
+  const far = context.getImageData(83, 55, 1, 1).data[0];
+  context.drawImage(warper.render(source, []), 0, 0);
+  const plain = context.getImageData(30, 55, 1, 1).data[0];
+  const plainFar = context.getImageData(83, 55, 1, 1).data[0];
+  if (red <= plain + 15 || Math.abs(far - plainFar) > 1) throw new Error('Прыщ должен менять цвет только рядом с выбранной точкой');
   const id = `browser-test-${Date.now()}`;
   await saveCapture({ id, created: Date.now(), type: 'photo', blob: new Blob(['test'], { type: 'text/plain' }) });
   if (!(await listCaptures()).some((item) => item.id === id)) throw new Error('IndexedDB не сохранил файл');
   await deleteCapture(id);
   if ((await listCaptures()).some((item) => item.id === id)) throw new Error('IndexedDB не удалил файл');
-  result.textContent = 'PASS: WebGL ориентация, деформация, IndexedDB';
+  result.textContent = 'PASS: WebGL ориентация, щёки, прыщ, IndexedDB';
 } catch (error) {
   console.error(error);
   result.textContent = `FAIL: ${error.message}`;

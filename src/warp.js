@@ -119,6 +119,37 @@ function interpolate(a, b, weight) {
   return { x: a.x + (b.x - a.x) * weight, y: a.y + (b.y - a.y) * weight };
 }
 
+export function faceGuideBounds(faces, frame, source, { mirror, contain, zoom }) {
+  if (!frame.width || !frame.height || !source.width || !source.height) return null;
+
+  let main = null;
+  for (const face of faces) {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const { x, y } of face) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+    const area = (right - left) * (bottom - top);
+    if (Number.isFinite(area) && area > (main?.area ?? 0)) main = { left, top, right, bottom, area };
+  }
+  if (!main) return null;
+
+  const fit = contain ? Math.min : Math.max;
+  const scale = fit(frame.width / source.width, frame.height / source.height) * zoom;
+  const x = (value) => frame.width / 2 + (value - .5) * source.width * scale * (mirror ? -1 : 1);
+  const y = (value) => frame.height / 2 + (value - .5) * source.height * scale;
+  const padding = Math.max(5, (main.right - main.left) * source.width * scale * .08);
+  const left = Math.max(2, Math.min(x(main.left), x(main.right)) - padding);
+  const right = Math.min(frame.width - 2, Math.max(x(main.left), x(main.right)) + padding);
+  const top = Math.max(2, y(main.top) - padding);
+  const bottom = Math.min(frame.height - 2, y(main.bottom) + padding);
+  const width = right - left;
+  const height = bottom - top;
+  return width >= 28 && height >= 28 ? { left, top, width, height } : null;
+}
+
 export function buildFaceEffects(faces, intensity, singleFace) {
   if (intensity <= 0 || !faces.length) return { zones: [], blemish: null };
   const strength = Math.min(1, intensity);

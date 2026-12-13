@@ -1,5 +1,5 @@
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
-import { FaceWarper, buildFaceEffects } from './warp.js';
+import { FaceWarper, buildFaceEffects, faceGuideBounds } from './warp.js';
 import { saveCapture, listCaptures, deleteCapture, clearCaptures, toggleCaptureFavorite } from './storage.js';
 import './camera.css';
 import './style.css';
@@ -9,6 +9,7 @@ const video = $('cameraVideo');
 const cameraScreen = $('cameraScreen');
 const flash = $('flash');
 const glow = $('captureGlow');
+const faceGuide = $('faceGuide');
 const shutter = $('shutterButton');
 const flip = $('flipButton');
 const errorCard = $('errorCard');
@@ -24,7 +25,7 @@ catch { settings = { ...defaultSettings }; }
 const state = {
   stream: null, facing: 'environment', mode: 'photo', rearZoom: 1, frontWide: null, squareFrame: false,
   landmarker: null, warper: null, ready: false, busy: false,
-  latestLandmarks: [], lastDetection: 0, previewLoop: 0,
+  showFaceGuide: true, lastDetection: 0, previewLoop: 0,
   recorder: null, recordedChunks: [], recordingStarted: 0, timer: 0,
   gallery: [], galleryIndex: 0, galleryUrl: null, thumbUrl: null, filmstripUrls: [], galleryMessageTimer: 0,
   longPressTimer: 0, longPressed: false, toastTimer: 0,
@@ -97,6 +98,7 @@ function cameraErrorText(error) {
 
 async function startCamera() {
   cancelCountdown();
+  faceGuide.hidden = true;
   state.frontWide = null;
   updatePreviewTransform();
   $('flashButton').setAttribute('aria-pressed', 'false');
@@ -147,15 +149,36 @@ function resumePreview() {
     if (!state.ready || !state.stream || state.busy || !$('settingsScreen').hidden || !$('galleryScreen').hidden) return;
     const now = performance.now();
     if (video.readyState >= 2 && now - state.lastDetection >= 180) {
+      state.lastDetection = now;
       try {
         const result = state.landmarker.detectForVideo(video, now);
-        state.latestLandmarks = result.faceLandmarks || [];
-        state.lastDetection = now;
-      } catch (error) { console.warn('Preview face tracking:', error); }
+        updateFaceGuide(result.faceLandmarks ?? []);
+      } catch (error) {
+        faceGuide.hidden = true;
+        console.warn('Preview face tracking:', error);
+      }
     }
     state.previewLoop = requestAnimationFrame(tick);
   };
   state.previewLoop = requestAnimationFrame(tick);
+}
+
+function updateFaceGuide(faces) {
+  if (!state.showFaceGuide || state.mode === 'video' || !faces.length) {
+    faceGuide.hidden = true;
+    return;
+  }
+  const frame = $('previewWrap').getBoundingClientRect();
+  const source = { width: video.videoWidth, height: video.videoHeight };
+  const mirror = state.facing === 'user';
+  const bounds = faceGuideBounds(faces, frame, source, {
+    mirror,
+    contain: state.frontWide?.kind === 'full-frame',
+    zoom: mirror ? 1 : state.rearZoom
+  });
+  faceGuide.hidden = !bounds;
+  if (!bounds) return;
+  for (const [property, value] of Object.entries(bounds)) faceGuide.style[property] = `${value}px`;
 }
 
 function shotCanvas() {
@@ -526,6 +549,11 @@ function setupCameraControls() {
   $('gridButton').addEventListener('click', () => {
     const visible = $('gridOverlay').classList.toggle('visible');
     $('gridButton').setAttribute('aria-pressed', String(visible));
+  });
+  $('faceGuideButton').addEventListener('click', (event) => {
+    state.showFaceGuide = !state.showFaceGuide;
+    event.currentTarget.setAttribute('aria-pressed', String(state.showFaceGuide));
+    if (!state.showFaceGuide) faceGuide.hidden = true;
   });
   $('flashButton').addEventListener('click', toggleTorch);
   $('ratioButton').addEventListener('click', () => {
