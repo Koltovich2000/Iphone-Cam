@@ -4,7 +4,9 @@ meta:
     name: npm
     version: 22
 build:
-  additionalCommands: npm run build
+  additionalCommands: npm run build && cp server.mjs dist/server.mjs
+  artifacts:
+    dist: /
 run:
-  command: npm run start
+  command: node dist/server.mjs
   containerPort: 3000

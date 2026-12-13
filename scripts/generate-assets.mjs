@@ -82,14 +82,53 @@ await mkdir('public/icons', { recursive: true });
   await writeFile('public/wigs/blue.png', png(512, 340, s.data));
 }
 
+const gaussian = (x, y) => Math.exp(-(x * x + y * y));
+
+function lensPixel(x, y, size) {
+  const dx = x - .5;
+  const dy = y - .49;
+  const radius = Math.hypot(dx, dy);
+  const angle = Math.atan2(dy, dx);
+  const shadow = 26 * gaussian((radius - .365) / .037, (dy - .18) / .34);
+  const brushed = 1.7 * Math.sin(y * 1160) + .9 * Math.sin(y * 2240 + x * 164);
+  const silver = 203 + 28 * (1 - y) + 10 * gaussian((x - .23) / .48, y / .5) + brushed - shadow;
+  const metal = [silver - 5, silver, silver + 4];
+
+  const rim = 14 + 39 * gaussian((radius - .354) / .009, (dy + .18) / .36)
+    + 18 * gaussian((radius - .343) / .003, 0)
+    + (12 + 6 * Math.cos(angle * 148)) * gaussian((radius - .322) / .007, 0);
+
+  // Two offset reflections on the glass and a narrow highlight along the inside edge.
+  const sky = gaussian((dx + .081 + dy * .22) / .115, (dy + .095) / .078);
+  const hot = gaussian((dx + .102) / .026, (dy + .118) / .021);
+  const cyan = gaussian((dx + .042) / .086, (dy + .064) / .051);
+  const arc = gaussian((radius - .222) / .017, (angle - 1.21) / .52);
+  const violet = gaussian((dx - .09) / .085, (dy - .164) / .052);
+  const glass = 10 + 15 * gaussian((radius - .263) / .043, 0);
+  const glassColor = [
+    glass - 3 + sky * 101 + hot * 97 + arc * 78 + violet * 89,
+    glass + sky * 131 + hot * 100 + cyan * 59 + arc * 140 + violet * 49,
+    glass + 13 + sky * 193 + hot * 63 + cyan * 80 + arc * 191 + violet * 98
+  ];
+
+  const clamp = (n) => Math.max(0, Math.min(1, n));
+  const glassEdge = clamp((.308 - radius) * size + .5);
+  const lensEdge = clamp((.367 - radius) * size + .5);
+  return metal.map((channel, i) => {
+    const bezel = rim + [0, 3, 5][i];
+    const lens = bezel + (glassColor[i] - bezel) * glassEdge;
+    return channel + (lens - channel) * lensEdge;
+  });
+}
+
 for (const size of [180, 192, 512]) {
-  const s = surface(size, size), scale = size / 512;
-  const cx = size / 2, cy = size / 2;
-  s.ellipse(cx, cy, size / 2, size / 2, [11, 11, 12]);
-  s.ellipse(cx, cy, 176 * scale, 176 * scale, [245, 245, 245]);
-  s.ellipse(cx, cy, 154 * scale, 154 * scale, [21, 21, 23]);
-  s.ellipse(cx, cy, 98 * scale, 98 * scale, [246, 246, 246]);
-  s.ellipse(cx, cy, 77 * scale, 77 * scale, [23, 23, 25]);
-  s.ellipse(cx, cy, 42 * scale, 42 * scale, [71, 71, 75]);
-  await writeFile(`public/icons/icon-${size}.png`, png(size, size, s.data));
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const offset = (y * size + x) * 4;
+      const color = lensPixel((x + .5) / size, (y + .5) / size, size);
+      data.set([...color, 255], offset);
+    }
+  }
+  await writeFile(`public/icons/icon-${size}.png`, png(size, size, data));
 }

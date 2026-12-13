@@ -25,6 +25,26 @@ export async function saveCapture(item) {
   } finally { db.close(); }
 }
 
+export async function toggleCaptureFavorite(id) {
+  const db = await openGalleryDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const request = store.get(id);
+      let favorite;
+      request.onsuccess = () => {
+        const item = request.result;
+        if (!item) return;
+        favorite = !item.favorite;
+        store.put({ ...item, favorite });
+      };
+      tx.oncomplete = () => resolve(favorite);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+
 export async function listCaptures() {
   const db = await openGalleryDb();
   try {

@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { FaceWarper, EFFECTS, buildZones, selectEffects, wigPlacement } from './warp.js';
-import { saveCapture, listCaptures, deleteCapture, clearCaptures } from './storage.js';
+import { saveCapture, listCaptures, deleteCapture, clearCaptures, toggleCaptureFavorite } from './storage.js';
+import './camera.css';
 import './style.css';
 
 const $ = (id) => document.getElementById(id);
@@ -18,13 +19,13 @@ try { settings = { ...defaultSettings, ...JSON.parse(localStorage.getItem('camer
 catch { settings = { ...defaultSettings }; }
 
 const state = {
-  stream: null, facing: 'environment', mode: 'photo', zoom: 1,
+  stream: null, facing: 'environment', mode: 'photo', zoom: 1, squareFrame: false,
   landmarker: null, warper: null, ready: false, busy: false,
   latestLandmarks: [], lastDetection: 0, previewLoop: 0,
   recorder: null, recordedChunks: [], recordingStarted: 0, timer: 0,
-  gallery: [], galleryIndex: 0, galleryUrl: null, thumbUrl: null,
+  gallery: [], galleryIndex: 0, galleryUrl: null, thumbUrl: null, filmstripUrls: [], galleryMessageTimer: 0,
   wigImages: [], longPressTimer: 0, longPressed: false, toastTimer: 0,
-  cameraRequest: 0, permissionTimer: 0
+  cameraRequest: 0, permissionTimer: 0, photoDelay: 0, countdownTimer: 0
 };
 
 function showToast(message) {
@@ -54,7 +55,12 @@ function setupSettings() {
   $('intensity').addEventListener('input', (e) => { settings.intensity = Number(e.target.value); $('intensityValue').textContent = `${settings.intensity}%`; saveSettings(); });
   $('effectCount').addEventListener('change', (e) => { settings.count = Number(e.target.value); saveSettings(); });
   $('facesMode').addEventListener('change', (e) => { settings.faces = e.target.value; saveSettings(); });
-  $('settingsClose').addEventListener('click', () => { $('settingsScreen').hidden = true; resumePreview(); });
+  $('settingsClose').addEventListener('click', () => {
+    $('settingsScreen').hidden = true;
+    cameraScreen.inert = false;
+    flip.focus();
+    resumePreview();
+  });
   $('clearGallery').addEventListener('click', async () => {
     if (!confirm('Удалить все снимки и видео с этого устройства?')) return;
     await clearCaptures();
@@ -108,6 +114,8 @@ function cameraErrorText(error) {
 }
 
 async function startCamera() {
+  cancelCountdown();
+  $('flashButton').setAttribute('aria-pressed', 'false');
   if (!navigator.mediaDevices?.getUserMedia) {
     $('errorMessage').textContent = 'Этот браузер не поддерживает доступ к камере. Откройте приложение в Safari по HTTPS.';
     errorCard.hidden = false;
@@ -135,8 +143,7 @@ async function startCamera() {
     clearTimeout(state.permissionTimer);
     state.stream = stream;
     video.srcObject = stream;
-    video.classList.toggle('front', state.facing === 'user');
-    video.style.transform = `${state.facing === 'user' ? 'scaleX(-1) ' : ''}scale(${state.zoom})`;
+    updatePreviewTransform();
     await video.play();
     errorCard.hidden = true;
     resumePreview();
@@ -173,13 +180,15 @@ function shotCanvas() {
   if (!sourceWidth || !sourceHeight) throw new Error('Видеопоток ещё не готов');
   const maxSide = 1920;
   let cropW = sourceWidth, cropH = sourceHeight;
-  if (state.mode === 'portrait') {
-    const ratio = 3 / 4;
+  const bounds = $('previewWrap').getBoundingClientRect();
+  if (bounds.width > 0 && bounds.height > 0) {
+    const ratio = bounds.width / bounds.height;
     if (sourceWidth / sourceHeight > ratio) cropW = sourceHeight * ratio;
     else cropH = sourceWidth / ratio;
   }
-  cropW /= state.zoom;
-  cropH /= state.zoom;
+  const zoom = state.mode === 'video' ? 1 : state.zoom;
+  cropW /= zoom;
+  cropH /= zoom;
   const scale = Math.min(1, maxSide / Math.max(cropW, cropH));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(cropW * scale);
@@ -270,7 +279,7 @@ async function toggleRecording() {
     recorder.onstop = async () => {
       clearInterval(state.timer);
       cameraScreen.classList.remove('recording');
-      $('topTitle').textContent = 'КАМЕРА';
+      $('topTitle').hidden = true;
       try {
         const blob = new Blob(state.recordedChunks, { type: recorder.mimeType || 'video/mp4' });
         if (blob.size) {
@@ -283,6 +292,8 @@ async function toggleRecording() {
     recorder.start(1000);
     state.recordingStarted = Date.now();
     cameraScreen.classList.add('recording');
+    $('topTitle').textContent = '00:00';
+    $('topTitle').hidden = false;
     state.timer = setInterval(() => {
       const secs = Math.floor((Date.now() - state.recordingStarted) / 1000);
       $('topTitle').textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
@@ -299,12 +310,60 @@ function updateThumbnail() {
   if (state.thumbUrl) URL.revokeObjectURL(state.thumbUrl);
   const last = state.gallery[0];
   const image = $('lastImage');
-  image.hidden = !last;
-  document.querySelector('.thumbnail-placeholder').hidden = !!last;
-  if (last) {
-    state.thumbUrl = URL.createObjectURL(last.type === 'video' ? last.poster : last.blob);
+  const preview = last && (last.type === 'video' ? last.poster : last.blob);
+  image.hidden = !preview;
+  document.querySelector('.thumbnail-placeholder').hidden = !!preview;
+  if (preview) {
+    state.thumbUrl = URL.createObjectURL(preview);
     image.src = state.thumbUrl;
   } else image.removeAttribute('src');
+}
+
+const galleryDayFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+const galleryTimeFormat = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+function clearFilmstrip() {
+  $('filmstrip').replaceChildren();
+  state.filmstripUrls.forEach((url) => URL.revokeObjectURL(url));
+  state.filmstripUrls = [];
+}
+
+function renderFilmstrip() {
+  clearFilmstrip();
+  const items = state.gallery.map((item, index) => ({ item, index })).reverse();
+  const buttons = items.map(({ item, index }) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'filmstrip-button';
+    button.dataset.index = index;
+    button.setAttribute('aria-label', `${item.type === 'video' ? 'Видео' : 'Фото'} · ${galleryDayFormat.format(item.created)}, ${galleryTimeFormat.format(item.created)}`);
+    const preview = item.type === 'video' ? item.poster : item.blob;
+    if (preview) {
+      const image = new Image();
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.alt = '';
+      image.src = URL.createObjectURL(preview);
+      state.filmstripUrls.push(image.src);
+      button.append(image);
+    }
+    if (item.type === 'video') {
+      const badge = document.createElement('span');
+      badge.textContent = '▶';
+      badge.setAttribute('aria-hidden', 'true');
+      button.append(badge);
+    }
+    return button;
+  });
+  $('filmstrip').replaceChildren(...buttons);
+}
+
+function updateFilmstripSelection() {
+  const filmstrip = $('filmstrip');
+  filmstrip.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  const button = filmstrip.querySelector(`[data-index="${state.galleryIndex}"]`);
+  button?.setAttribute('aria-current', 'true');
+  button?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
 function showGalleryItem() {
@@ -312,30 +371,57 @@ function showGalleryItem() {
   if (!item) { closeGallery(); return; }
   if (state.galleryUrl) URL.revokeObjectURL(state.galleryUrl);
   const galleryImage = $('galleryImage'), galleryVideo = $('galleryVideo');
-  galleryVideo.pause(); galleryVideo.removeAttribute('src');
+  galleryVideo.pause();
+  galleryVideo.removeAttribute('src');
+  galleryImage.removeAttribute('src');
   state.galleryUrl = URL.createObjectURL(item.blob);
   galleryImage.hidden = item.type === 'video';
   galleryVideo.hidden = item.type !== 'video';
   if (item.type === 'video') { galleryVideo.src = state.galleryUrl; galleryVideo.load(); }
   else galleryImage.src = state.galleryUrl;
-  $('galleryCounter').textContent = `${state.galleryIndex + 1} из ${state.gallery.length}`;
-  $('galleryDate').textContent = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(item.created);
+  $('galleryCounter').textContent = `${state.gallery.length - state.galleryIndex} / ${state.gallery.length}`;
+  const date = new Date(item.created);
+  $('galleryDate').textContent = date.toDateString() === new Date().toDateString() ? 'Сегодня' : galleryDayFormat.format(date);
+  $('galleryTime').textContent = galleryTimeFormat.format(date);
+  $('favoriteButton').setAttribute('aria-pressed', String(Boolean(item.favorite)));
+  updateFilmstripSelection();
 }
 
 function openGallery() {
+  if (state.recorder?.state === 'recording') return;
   if (!state.gallery.length) { showToast('Снимков пока нет'); return; }
+  cancelCountdown();
   cancelAnimationFrame(state.previewLoop);
   state.galleryIndex = 0;
+  cameraScreen.inert = true;
   $('galleryScreen').hidden = false;
+  renderFilmstrip();
   showGalleryItem();
+  $('galleryClose').focus();
 }
 
 function closeGallery() {
   $('galleryVideo').pause();
+  $('galleryVideo').removeAttribute('src');
+  $('galleryVideo').load();
+  $('galleryImage').removeAttribute('src');
+  if ($('galleryDetails').open) $('galleryDetails').close();
   $('galleryScreen').hidden = true;
+  $('galleryMessage').hidden = true;
+  cameraScreen.inert = false;
+  $('galleryButton').focus();
+  clearFilmstrip();
   if (state.galleryUrl) URL.revokeObjectURL(state.galleryUrl);
   state.galleryUrl = null;
   resumePreview();
+}
+
+function showGalleryMessage(message) {
+  const status = $('galleryMessage');
+  status.textContent = message;
+  status.hidden = false;
+  clearTimeout(state.galleryMessageTimer);
+  state.galleryMessageTimer = setTimeout(() => { status.hidden = true; }, 2500);
 }
 
 async function shareCurrent() {
@@ -344,7 +430,7 @@ async function shareCurrent() {
   const extension = item.type === 'photo' ? 'jpg' : item.blob.type.includes('mp4') ? 'mp4' : 'webm';
   const file = new File([item.blob], `camera-${item.created}.${extension}`, { type: item.blob.type });
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); } catch (error) { if (error.name !== 'AbortError') showToast('Не удалось поделиться'); }
+    try { await navigator.share({ files: [file] }); } catch (error) { if (error.name !== 'AbortError') showGalleryMessage('Не удалось поделиться'); }
   } else {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(file); link.download = file.name; link.click();
@@ -356,33 +442,86 @@ function setupGallery() {
   $('galleryButton').addEventListener('click', openGallery);
   $('galleryClose').addEventListener('click', closeGallery);
   $('shareButton').addEventListener('click', shareCurrent);
+  $('filmstrip').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-index]');
+    if (!button) return;
+    selectGalleryItem(Number(button.dataset.index));
+  });
+  $('galleryInfo').addEventListener('click', () => {
+    const item = state.gallery[state.galleryIndex];
+    if (!item) return;
+    const isVideo = item.type === 'video';
+    const width = isVideo ? $('galleryVideo').videoWidth : $('galleryImage').naturalWidth;
+    const height = isVideo ? $('galleryVideo').videoHeight : $('galleryImage').naturalHeight;
+    const size = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(item.blob.size / 1024);
+    const date = galleryDayFormat.format(item.created);
+    $('galleryDetailsDate').textContent = `${date}, ${galleryTimeFormat.format(item.created)}`;
+    $('galleryDetailsFile').textContent = [isVideo ? 'Видео' : 'Фото', width && height ? `${width} × ${height}` : '', `${size} КБ`].filter(Boolean).join(' · ');
+    $('galleryDetails').showModal();
+  });
+  $('favoriteButton').addEventListener('click', async () => {
+    const item = state.gallery[state.galleryIndex];
+    const button = $('favoriteButton');
+    if (!item) return;
+    button.disabled = true;
+    try {
+      const favorite = await toggleCaptureFavorite(item.id);
+      if (favorite === undefined) return;
+      item.favorite = favorite;
+      if (state.gallery[state.galleryIndex]?.id === item.id) button.setAttribute('aria-pressed', String(favorite));
+    } catch { showGalleryMessage('Не удалось обновить избранное'); }
+    finally { button.disabled = false; }
+  });
   $('deleteButton').addEventListener('click', async () => {
     const item = state.gallery[state.galleryIndex];
-    if (!item || !confirm('Удалить этот снимок?')) return;
-    await deleteCapture(item.id);
-    await refreshGallery();
-    state.galleryIndex = Math.min(state.galleryIndex, state.gallery.length - 1);
-    if (state.galleryIndex < 0) closeGallery(); else showGalleryItem();
+    if (!item || !confirm(item.type === 'video' ? 'Удалить это видео?' : 'Удалить этот снимок?')) return;
+    try {
+      await deleteCapture(item.id);
+      await refreshGallery();
+      state.galleryIndex = Math.min(state.galleryIndex, state.gallery.length - 1);
+      if (state.galleryIndex < 0) closeGallery();
+      else { renderFilmstrip(); showGalleryItem(); }
+    } catch { showGalleryMessage('Не удалось удалить файл'); }
   });
-  let touchStart = 0;
-  $('galleryStage').addEventListener('touchstart', (e) => { touchStart = e.changedTouches[0].clientX; }, { passive: true });
-  $('galleryStage').addEventListener('touchend', (e) => {
-    const distance = e.changedTouches[0].clientX - touchStart;
-    if (Math.abs(distance) < 45) return;
-    state.galleryIndex = Math.max(0, Math.min(state.gallery.length - 1, state.galleryIndex + (distance < 0 ? 1 : -1)));
-    showGalleryItem();
+  let touchStart;
+  $('galleryStage').addEventListener('touchstart', (event) => {
+    touchStart = event.target.closest('video') || event.touches.length !== 1 ? null : event.changedTouches[0];
   }, { passive: true });
+  $('galleryStage').addEventListener('touchend', (e) => {
+    if (!touchStart) return;
+    const { clientX, clientY } = e.changedTouches[0];
+    const distance = clientX - touchStart.clientX;
+    const verticalDistance = clientY - touchStart.clientY;
+    touchStart = null;
+    if (Math.abs(distance) < 45 || Math.abs(distance) < Math.abs(verticalDistance)) return;
+    selectGalleryItem(state.galleryIndex + (distance < 0 ? -1 : 1));
+  }, { passive: true });
+  $('galleryScreen').addEventListener('keydown', (event) => {
+    if ($('galleryDetails').open || event.target.closest('video')) return;
+    if (event.key === 'ArrowLeft') selectGalleryItem(state.galleryIndex + 1);
+    if (event.key === 'ArrowRight') selectGalleryItem(state.galleryIndex - 1);
+    if (event.key === 'Escape') closeGallery();
+  });
+}
+
+function selectGalleryItem(index) {
+  if (index < 0 || index >= state.gallery.length || index === state.galleryIndex) return;
+  state.galleryIndex = index;
+  showGalleryItem();
 }
 
 function setupCameraControls() {
-  shutter.addEventListener('click', () => state.mode === 'video' ? toggleRecording() : takePhoto());
+  shutter.addEventListener('click', pressShutter);
   $('retryButton').addEventListener('click', startCamera);
   flip.addEventListener('pointerdown', () => {
     state.longPressed = false;
     state.longPressTimer = setTimeout(() => {
       state.longPressed = true;
+      cancelCountdown();
       cancelAnimationFrame(state.previewLoop);
       $('settingsScreen').hidden = false;
+      cameraScreen.inert = true;
+      $('settingsClose').focus();
     }, 3000);
   });
   flip.addEventListener('pointerup', () => {
@@ -399,27 +538,116 @@ function setupCameraControls() {
   });
   $('modeStrip').addEventListener('click', (e) => {
     const button = e.target.closest('[data-mode]');
-    if (!button || state.recorder?.state === 'recording') return;
+    if (!button || button.dataset.mode === state.mode || state.recorder?.state === 'recording') return;
+    cancelCountdown();
     const previous = state.mode;
     state.mode = button.dataset.mode;
-    document.querySelectorAll('[data-mode]').forEach((item) => item.classList.toggle('selected', item === button));
-    cameraScreen.classList.toggle('video-mode', state.mode === 'video');
-    shutter.setAttribute('aria-label', state.mode === 'video' ? 'Начать или остановить запись' : 'Сделать фото');
+    syncControls('[data-mode]', button, 'selected');
+    updateCaptureFrame();
     if ((previous === 'video') !== (state.mode === 'video')) startCamera();
   });
   document.querySelectorAll('[data-zoom]').forEach((button) => button.addEventListener('click', () => {
     state.zoom = Number(button.dataset.zoom);
-    document.querySelectorAll('[data-zoom]').forEach((item) => item.classList.toggle('active', item === button));
-    video.style.transform = `${state.facing === 'user' ? 'scaleX(-1) ' : ''}scale(${state.zoom})`;
-    showToast(state.zoom === 2 ? '2×: цифровое увеличение' : '1×');
+    syncControls('[data-zoom]', button, 'active');
+    updatePreviewTransform();
   }));
-  $('gridButton').addEventListener('click', () => $('gridOverlay').classList.toggle('visible'));
-  $('flashButton').addEventListener('click', () => showToast('Вспышка недоступна в веб-камере'));
+  $('gridButton').addEventListener('click', () => {
+    const visible = $('gridOverlay').classList.toggle('visible');
+    $('gridButton').setAttribute('aria-pressed', String(visible));
+  });
+  $('flashButton').addEventListener('click', toggleTorch);
+  $('ratioButton').addEventListener('click', () => {
+    state.squareFrame = !state.squareFrame;
+    updateCaptureFrame();
+  });
+  $('toolsButton').addEventListener('click', () => {
+    const tools = $('cameraTools');
+    tools.hidden = !tools.hidden;
+    $('toolsButton').setAttribute('aria-expanded', String(!tools.hidden));
+  });
+  $('timerButton').addEventListener('click', () => {
+    cancelCountdown();
+    state.photoDelay = state.photoDelay === 0 ? 3 : state.photoDelay === 3 ? 10 : 0;
+    $('timerButton').classList.toggle('active', state.photoDelay > 0);
+    $('timerButton').setAttribute('aria-label', state.photoDelay ? `Таймер: ${state.photoDelay} с` : 'Таймер выключен');
+    $('timerValue').hidden = !state.photoDelay;
+    $('timerValue').textContent = state.photoDelay;
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelCountdown(); });
   $('previewWrap').addEventListener('click', (e) => {
     const ring = $('focusRing');
-    ring.style.left = `${e.clientX}px`; ring.style.top = `${e.clientY}px`;
+    const bounds = e.currentTarget.getBoundingClientRect();
+    ring.style.left = `${e.clientX - bounds.left}px`;
+    ring.style.top = `${e.clientY - bounds.top}px`;
     ring.classList.remove('active'); void ring.offsetWidth; ring.classList.add('active');
   });
+  updateCaptureFrame();
+}
+
+function syncControls(selector, active, className) {
+  document.querySelectorAll(selector).forEach((item) => {
+    item.classList.toggle(className, item === active);
+    item.setAttribute('aria-pressed', String(item === active));
+  });
+}
+
+function updatePreviewTransform() {
+  const mirror = state.facing === 'user' ? -1 : 1;
+  const zoom = state.mode === 'video' ? 1 : state.zoom;
+  video.style.transform = `scale(${mirror * zoom}, ${zoom})`;
+}
+
+function updateCaptureFrame() {
+  cameraScreen.classList.toggle('video-mode', state.mode === 'video');
+  cameraScreen.classList.toggle('photo-mode', state.mode === 'photo');
+  cameraScreen.classList.toggle('square-frame', state.mode === 'photo' && state.squareFrame);
+  shutter.setAttribute('aria-label', state.mode === 'video' ? 'Начать или остановить запись' : 'Сделать фото');
+  const ratio = $('ratioButton');
+  ratio.textContent = state.squareFrame ? '1:1' : '3:4';
+  ratio.setAttribute('aria-label', state.squareFrame ? 'Формат кадра 1 к 1' : 'Формат кадра 3 к 4');
+  updatePreviewTransform();
+}
+
+async function toggleTorch() {
+  const track = state.stream?.getVideoTracks()[0];
+  if (!track?.getCapabilities?.().torch) {
+    showToast('Подсветка недоступна для этой камеры');
+    return;
+  }
+  const button = $('flashButton');
+  const enabled = button.getAttribute('aria-pressed') !== 'true';
+  button.disabled = true;
+  try {
+    await track.applyConstraints({ advanced: [{ torch: enabled }] });
+    if (track.readyState === 'live') button.setAttribute('aria-pressed', String(enabled));
+  } catch {
+    showToast('Не удалось изменить подсветку');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function cancelCountdown() {
+  clearInterval(state.countdownTimer);
+  state.countdownTimer = 0;
+  $('countdown').hidden = true;
+}
+
+function pressShutter() {
+  if (state.mode === 'video') { toggleRecording(); return; }
+  if (state.countdownTimer) { cancelCountdown(); return; }
+  if (!state.photoDelay) { takePhoto(); return; }
+  if (!state.stream || state.busy || video.readyState < 2) return;
+  let remaining = state.photoDelay;
+  const display = $('countdown');
+  display.textContent = remaining;
+  display.hidden = false;
+  state.countdownTimer = setInterval(() => {
+    remaining -= 1;
+    if (remaining > 0) { display.textContent = remaining; return; }
+    cancelCountdown();
+    takePhoto();
+  }, 1000);
 }
 
 setupSettings();
@@ -428,4 +656,6 @@ setupCameraControls();
 refreshGallery().catch(console.error);
 prepareProcessing();
 startCamera();
-if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(console.error));
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(console.error));
+}
