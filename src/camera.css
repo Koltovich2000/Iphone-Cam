@@ -6,6 +6,9 @@
   touch-action: manipulation;
   --camera-accent: #ffda44;
   --camera-button: #222;
+  --glass-fill: linear-gradient(152deg, #ffffff24, #ffffff05 46%, #ffffff12), #181818ad;
+  --glass-edge: #ffffff30;
+  --glass-shadow: inset 0 1px 1px #ffffff38, inset 0 -1px 1px #ffffff15, 0 3px 14px #0005;
 }
 
 * { box-sizing: border-box; }
@@ -20,31 +23,40 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
 .camera {
   --frame-ratio: .75;
   --frame-offset: calc(env(safe-area-inset-top, 0px) + 54px);
+  --preview-overlap: clamp(42px, 11dvh, 94px);
   --side-size: clamp(40px, 12vw, 50px);
   --shutter-size: clamp(62px, 9.2dvh, 82px);
   --deck-gutter: clamp(13px, 7.5vw, 36px);
+  inset: 0 0 auto;
+  height: 100dvh;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   isolation: isolate;
 }
 
 .camera.square-frame { --frame-ratio: 1; }
-.camera.video-mode { --frame-ratio: .5625; }
+.camera.video-mode {
+  --frame-ratio: .5625;
+  --preview-overlap: clamp(60px, 17dvh, 140px);
+}
 
 .camera-stage {
   --frame-width: min(100cqw, 560px);
-  --frame-height: min(calc(100cqh - var(--frame-offset)), calc(var(--frame-width) / var(--frame-ratio)));
+  --frame-height: clamp(0px, calc(var(--frame-width) / var(--frame-ratio)),
+    min(calc(100cqh - var(--frame-offset) + var(--preview-overlap)), calc(100dvh - var(--frame-offset) - 54px)));
+  --frame-top: max(var(--frame-offset), calc(100cqh - var(--frame-height)));
   position: relative;
+  z-index: 0;
   container-type: size;
   background: linear-gradient(155deg, #161616, #080808 58%, #000);
 }
 
 .preview-wrap {
   position: absolute;
-  bottom: 0;
+  top: var(--frame-top);
   left: 50%;
-  width: max(0px, min(var(--frame-width), calc(var(--frame-height) * var(--frame-ratio))));
-  height: max(0px, var(--frame-height));
+  width: var(--frame-width);
+  height: var(--frame-height);
   transform: translateX(-50%);
   overflow: hidden;
   background: #101010;
@@ -62,7 +74,7 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
 
 .topbar {
   position: absolute;
-  top: max(calc(env(safe-area-inset-top, 0px) + 4px), calc(100cqh - var(--frame-height) - 62px));
+  top: max(calc(env(safe-area-inset-top, 0px) + 4px), calc(var(--frame-top) - 62px));
   left: max(12px, env(safe-area-inset-left, 0px));
   right: max(12px, env(safe-area-inset-right, 0px));
   display: flex;
@@ -74,22 +86,23 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
 
 .camera-tools {
   display: flex;
-  gap: 3px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 26px;
   pointer-events: auto;
 }
 
 .icon-button {
   display: grid;
   place-items: center;
-  width: 44px;
+  width: 42px;
   height: 40px;
-  border-radius: 11px;
+  border-radius: 50%;
   background: transparent;
 }
 
 .icon-button[aria-pressed="true"], .timer-button.active {
   color: var(--camera-accent);
-  background: #ffffff10;
 }
 
 .ratio-button { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -123,17 +136,17 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
 .face-guide {
   position: absolute;
   pointer-events: none;
-  --guide-stroke: linear-gradient(var(--camera-accent), var(--camera-accent));
-  background:
-    var(--guide-stroke) top left / 14px 2px,
-    var(--guide-stroke) top left / 2px 14px,
-    var(--guide-stroke) top right / 14px 2px,
-    var(--guide-stroke) top right / 2px 14px,
-    var(--guide-stroke) bottom left / 14px 2px,
-    var(--guide-stroke) bottom left / 2px 14px,
-    var(--guide-stroke) bottom right / 14px 2px,
-    var(--guide-stroke) bottom right / 2px 14px;
-  background-repeat: no-repeat;
+  border: 1px solid var(--camera-accent);
+  border-radius: 12px;
+  box-shadow: 0 0 6px #0004, inset 0 0 1px #0007;
+}
+
+.camera-tools, .zoom-selector, .deck-button, .mode-strip {
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-fill);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(13px) saturate(1.16);
+  backdrop-filter: blur(13px) saturate(1.16);
 }
 
 .zoom-selector {
@@ -144,9 +157,7 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
   display: flex;
   gap: 3px;
   padding: 3px;
-  border-radius: 22px;
-  border: 1px solid #ffffff20;
-  background: #161616c4;
+  border-radius: 999px;
 }
 
 .zoom-pill {
@@ -160,18 +171,22 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
   font-variant-numeric: tabular-nums;
 }
 
-.zoom-pill[aria-pressed="true"] { color: var(--camera-accent); background: #ffffff1a; }
-.video-mode #faceGuideButton { visibility: hidden; }
-.video-mode #rearZoom, .video-mode .timer-button, .video-mode .ratio-button,
-.camera:not(.photo-mode) .ratio-button { visibility: hidden; }
+.zoom-pill[aria-pressed="true"], .camera-tools button[aria-pressed="true"] {
+  color: var(--camera-accent);
+  background: linear-gradient(152deg, #ffffff24, #ffffff0a);
+}
+.video-mode #rearZoom, .video-mode .timer-button { visibility: hidden; }
+.video-mode #faceGuideButton, .camera:not(.photo-mode) .ratio-button { display: none; }
 .camera:not(.video-mode) .top-title { display: none; }
 
 .controls {
+  position: relative;
+  z-index: 1;
   display: grid;
   gap: clamp(10px, 3.5dvh, 33px);
   padding: clamp(10px, 1.85dvh, 17px) max(var(--deck-gutter), env(safe-area-inset-right, 0px))
            max(26px, env(safe-area-inset-bottom, 0px)) max(var(--deck-gutter), env(safe-area-inset-left, 0px));
-  background: linear-gradient(#0b0b0b, #000 65%);
+  background: linear-gradient(#0005, #000b 45%, #000f 96%);
 }
 
 .capture-row, .mode-row {
@@ -190,13 +205,11 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
   width: var(--side-size);
   height: var(--side-size);
   position: relative;
-  border: 1px solid #ffffff12;
-  border-radius: 16px;
+  border-radius: 50%;
   padding: 0;
-  background: var(--camera-button);
 }
 
-.deck-button:active { background: #383838; }
+.deck-button:active { background: #ffffff38; }
 .timer-button span {
   position: absolute;
   right: 3px;
@@ -210,7 +223,7 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
 }
 
 .flip-button { touch-action: none; -webkit-user-select: none; user-select: none; }
-.thumbnail { overflow: hidden; background: #151515; }
+.thumbnail { overflow: hidden; }
 .thumbnail img { width: 100%; height: 100%; object-fit: cover; }
 .thumbnail-placeholder { display: grid; place-items: center; color: #aaa; }
 
@@ -220,9 +233,10 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
   width: var(--shutter-size);
   height: var(--shutter-size);
   padding: 5px;
-  border: 2px solid #828282;
+  border: 1px solid #fff7;
   border-radius: 50%;
-  background: #242424;
+  background: linear-gradient(160deg, #e0e0e070, #151515b3 52%, #8a8a8a80);
+  box-shadow: inset 0 1px 2px #fff6, 0 3px 16px #0007;
   transition: transform .13s;
 }
 
@@ -245,17 +259,15 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
   justify-self: stretch;
   width: min(100%, 290px);
   margin: 0 auto;
-  border-radius: 17px;
-  border: 1px solid #ffffff17;
-  background: #171717;
-  padding: 2px;
+  border-radius: 999px;
+  padding: 3px;
 }
 
 .mode-strip button {
   position: relative;
   min-height: 44px;
   padding: 4px 0;
-  border-radius: 10px;
+  border-radius: 999px;
   color: #dedede;
   background: transparent;
   font-size: clamp(9px, 2.85vw, 12px);
@@ -264,7 +276,11 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
   text-transform: uppercase;
 }
 
-.mode-strip button.selected { color: var(--camera-accent); background: #262626; }
+.mode-strip button.selected {
+  color: var(--camera-accent);
+  background: linear-gradient(160deg, #ffffff34, #ffffff0c 55%, #ffffff17);
+  box-shadow: inset 0 1px 1px #ffffff6b, inset 0 -1px 1px #ffffff29;
+}
 .mode-strip button.selected::after {
   content: "";
   position: absolute;
@@ -322,7 +338,7 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
 
 .toast { bottom: max(12px, env(safe-area-inset-bottom, 0px)); z-index: 3; opacity: 0; transition: opacity .2s; }
 .toast.visible { opacity: 1; }
-.ready-indicator { top: calc(100cqh - var(--frame-height) + 10px); font-size: 11px; }
+.ready-indicator { top: calc(var(--frame-top) + 10px); font-size: 11px; }
 .ready-indicator.ready { display: none; }
 .error-card {
   position: absolute;
@@ -357,6 +373,7 @@ button:focus-visible { outline: 2px solid var(--camera-accent); outline-offset: 
 
 @media (orientation: landscape) and (max-height: 540px) {
   .camera { grid-template-columns: minmax(0, 1fr) min(265px, 42vw); grid-template-rows: minmax(0, 1fr); }
+  .camera-stage { --preview-overlap: 0px; }
   .controls { align-content: center; padding-inline: 8px max(8px, env(safe-area-inset-right, 0px)); }
   .mode-strip button { font-size: 10px; }
   .toast { left: 30%; }

@@ -187,9 +187,8 @@ function shotCanvas() {
   if (!sourceWidth || !sourceHeight) throw new Error('Видеопоток ещё не готов');
   const maxSide = 1920;
   let cropW = sourceWidth, cropH = sourceHeight;
-  const bounds = $('previewWrap').getBoundingClientRect();
-  if (state.frontWide?.kind !== 'full-frame' && bounds.width > 0 && bounds.height > 0) {
-    const ratio = bounds.width / bounds.height;
+  if (state.mode !== 'video' && state.frontWide?.kind !== 'full-frame') {
+    const ratio = state.mode === 'photo' && state.squareFrame ? 1 : 3 / 4;
     if (sourceWidth / sourceHeight > ratio) cropW = sourceHeight * ratio;
     else cropH = sourceWidth / ratio;
   }

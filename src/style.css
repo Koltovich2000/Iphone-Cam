@@ -104,8 +104,16 @@
   padding-bottom: max(15px, env(safe-area-inset-bottom, 0px));
 }
 
-.gallery-actions { display: flex; gap: 4px; padding: 3px; border: 1px solid #fff2; border-radius: 16px; background: #181818; }
-.gallery-actions .deck-button { background: transparent; border: 0; border-radius: 11px; }
+.gallery-actions {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  background: var(--glass-fill);
+  box-shadow: var(--glass-shadow);
+}
+.gallery-actions .deck-button { background: transparent; border: 0; box-shadow: none; }
 #favoriteButton[aria-pressed="true"] { color: var(--camera-accent); }
 #favoriteButton[aria-pressed="true"] svg { fill: currentColor; }
 #deleteButton { color: #ffaba7; }
