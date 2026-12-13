@@ -31,11 +31,14 @@
             </div>
             <span class="top-title" id="topTitle" hidden></span>
           </header>
-          <div class="zoom-selector" role="group" aria-label="Цифровое увеличение фото">
+          <div class="zoom-selector" id="rearZoom" role="group" aria-label="Цифровое увеличение фото">
             <button type="button" class="zoom-pill active" data-zoom="1" aria-pressed="true">1×</button>
             <button type="button" class="zoom-pill" data-zoom="2" aria-pressed="false">2×</button>
             <button type="button" class="zoom-pill" data-zoom="4" aria-pressed="false">4×</button>
             <button type="button" class="zoom-pill" data-zoom="8" aria-pressed="false">8×</button>
+          </div>
+          <div class="zoom-selector" id="frontZoom" hidden>
+            <button type="button" class="zoom-pill" id="frontWideButton" aria-label="Широкий угол передней камеры, 0,5" aria-pressed="false">0,5</button>
           </div>
           <span class="countdown" id="countdown" role="status" hidden></span>
         </div>
@@ -91,9 +94,8 @@
       <section class="settings" id="settingsScreen" hidden aria-label="Скрытые настройки">
         <header><button type="button" id="settingsClose">Готово</button><h1>Настройки эффектов</h1></header>
         <div class="settings-scroll">
-          <div class="settings-group"><label class="switch-row"><span>Эффекты</span><input id="effectsEnabled" type="checkbox" checked /><i></i></label><p>Обработка применяется только к сохранённым фотографиям.</p></div>
-          <div class="settings-group"><label class="switch-row"><span>Случайный режим</span><input id="randomMode" type="checkbox" checked /><i></i></label><label class="select-row">Эффект<select id="effectSelect"></select></label></div>
-          <div class="settings-group"><label class="range-row">Интенсивность <strong id="intensityValue">70%</strong><input id="intensity" type="range" min="0" max="100" value="70" /></label><label class="select-row">Количество эффектов<select id="effectCount"><option value="1">1</option><option value="2">2</option><option value="3" selected>До 3</option></select></label><label class="select-row">Обрабатывать лица<select id="facesMode"><option value="all">Все</option><option value="one">Одно случайное</option></select></label></div>
+          <div class="settings-group"><label class="switch-row"><span>Эффекты</span><input id="effectsEnabled" type="checkbox" checked /><i></i></label><p>Сохранённые фото: увеличенные щёки и один прыщ.</p></div>
+          <div class="settings-group"><label class="range-row">Интенсивность <strong id="intensityValue">70%</strong><input id="intensity" type="range" min="0" max="100" value="70" /></label><label class="select-row">Обрабатывать лица<select id="facesMode"><option value="all">Все</option><option value="one">Главное лицо</option></select></label></div>
           <div class="settings-group"><button class="danger-row" type="button" id="clearGallery">Очистить галерею</button></div>
           <p class="privacy-note">Фотографии и видео хранятся только в этом приложении на устройстве.</p>
         </div>

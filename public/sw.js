@@ -1,7 +1,7 @@
-const VERSION = 'camera-v2';
+const VERSION = 'camera-v3';
 const CORE = [
   '/', '/manifest.webmanifest?v=2', '/icons/icon-180.png?v=2', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2',
-  '/models/face_landmarker.task', '/wigs/curly.png', '/wigs/blue.png',
+  '/models/face_landmarker.task',
   '/vision/vision_wasm_internal.js', '/vision/vision_wasm_internal.wasm',
   '/vision/vision_wasm_nosimd_internal.js', '/vision/vision_wasm_nosimd_internal.wasm'
 ];

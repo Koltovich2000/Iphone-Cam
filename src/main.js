@@ -1,5 +1,5 @@
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
-import { FaceWarper, EFFECTS, buildZones, selectEffects, wigPlacement } from './warp.js';
+import { FaceWarper, buildFaceEffects } from './warp.js';
 import { saveCapture, listCaptures, deleteCapture, clearCaptures, toggleCaptureFavorite } from './storage.js';
 import './camera.css';
 import './style.css';
@@ -13,18 +13,21 @@ const shutter = $('shutterButton');
 const flip = $('flipButton');
 const errorCard = $('errorCard');
 const readyIndicator = $('readyIndicator');
-const defaultSettings = { enabled: true, random: true, effect: 'nose', intensity: 70, count: 3, faces: 'all' };
+const defaultSettings = { enabled: true, intensity: 70, faces: 'all' };
 let settings;
-try { settings = { ...defaultSettings, ...JSON.parse(localStorage.getItem('camera-settings') || '{}') }; }
+try {
+  const { enabled, intensity, faces } = { ...defaultSettings, ...JSON.parse(localStorage.getItem('camera-settings') || '{}') };
+  settings = { enabled, intensity, faces };
+}
 catch { settings = { ...defaultSettings }; }
 
 const state = {
-  stream: null, facing: 'environment', mode: 'photo', zoom: 1, squareFrame: false,
+  stream: null, facing: 'environment', mode: 'photo', rearZoom: 1, frontWide: null, squareFrame: false,
   landmarker: null, warper: null, ready: false, busy: false,
   latestLandmarks: [], lastDetection: 0, previewLoop: 0,
   recorder: null, recordedChunks: [], recordingStarted: 0, timer: 0,
   gallery: [], galleryIndex: 0, galleryUrl: null, thumbUrl: null, filmstripUrls: [], galleryMessageTimer: 0,
-  wigImages: [], longPressTimer: 0, longPressed: false, toastTimer: 0,
+  longPressTimer: 0, longPressed: false, toastTimer: 0,
   cameraRequest: 0, permissionTimer: 0, photoDelay: 0, countdownTimer: 0
 };
 
@@ -39,21 +42,12 @@ function showToast(message) {
 function saveSettings() { localStorage.setItem('camera-settings', JSON.stringify(settings)); }
 
 function setupSettings() {
-  const select = $('effectSelect');
-  for (const [id, label] of EFFECTS) select.add(new Option(label, id));
   $('effectsEnabled').checked = settings.enabled;
-  $('randomMode').checked = settings.random;
-  select.value = settings.effect;
   $('intensity').value = settings.intensity;
   $('intensityValue').textContent = `${settings.intensity}%`;
-  $('effectCount').value = String(settings.count);
   $('facesMode').value = settings.faces;
-  select.disabled = settings.random;
   $('effectsEnabled').addEventListener('change', (e) => { settings.enabled = e.target.checked; saveSettings(); });
-  $('randomMode').addEventListener('change', (e) => { settings.random = e.target.checked; select.disabled = settings.random; saveSettings(); });
-  select.addEventListener('change', (e) => { settings.effect = e.target.value; saveSettings(); });
   $('intensity').addEventListener('input', (e) => { settings.intensity = Number(e.target.value); $('intensityValue').textContent = `${settings.intensity}%`; saveSettings(); });
-  $('effectCount').addEventListener('change', (e) => { settings.count = Number(e.target.value); saveSettings(); });
   $('facesMode').addEventListener('change', (e) => { settings.faces = e.target.value; saveSettings(); });
   $('settingsClose').addEventListener('click', () => {
     $('settingsScreen').hidden = true;
@@ -70,17 +64,6 @@ function setupSettings() {
   });
 }
 
-async function loadWigs() {
-  const paths = ['/wigs/curly.png', '/wigs/blue.png'];
-  state.wigImages = await Promise.all(paths.map((path) => new Promise((resolve) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => resolve(null);
-    image.src = path;
-  })));
-  state.wigImages = state.wigImages.filter(Boolean);
-}
-
 async function prepareProcessing() {
   try {
     state.warper = new FaceWarper();
@@ -94,7 +77,6 @@ async function prepareProcessing() {
     };
     try { state.landmarker = await FaceLandmarker.createFromOptions(vision, options); }
     catch { options.baseOptions.delegate = 'CPU'; state.landmarker = await FaceLandmarker.createFromOptions(vision, options); }
-    await loadWigs();
     state.ready = true;
     readyIndicator.classList.add('ready');
     resumePreview();
@@ -115,6 +97,8 @@ function cameraErrorText(error) {
 
 async function startCamera() {
   cancelCountdown();
+  state.frontWide = null;
+  updatePreviewTransform();
   $('flashButton').setAttribute('aria-pressed', 'false');
   if (!navigator.mediaDevices?.getUserMedia) {
     $('errorMessage').textContent = 'Этот браузер не поддерживает доступ к камере. Откройте приложение в Safari по HTTPS.';
@@ -181,12 +165,12 @@ function shotCanvas() {
   const maxSide = 1920;
   let cropW = sourceWidth, cropH = sourceHeight;
   const bounds = $('previewWrap').getBoundingClientRect();
-  if (bounds.width > 0 && bounds.height > 0) {
+  if (state.frontWide?.kind !== 'full-frame' && bounds.width > 0 && bounds.height > 0) {
     const ratio = bounds.width / bounds.height;
     if (sourceWidth / sourceHeight > ratio) cropW = sourceHeight * ratio;
     else cropH = sourceWidth / ratio;
   }
-  const zoom = state.mode === 'video' ? 1 : state.zoom;
+  const zoom = state.mode === 'video' || state.facing === 'user' ? 1 : state.rearZoom;
   cropW /= zoom;
   cropH /= zoom;
   const scale = Math.min(1, maxSide / Math.max(cropW, cropH));
@@ -211,7 +195,8 @@ function triggerFlash() {
 
 async function takePhoto() {
   if (state.busy || !state.stream) return;
-  if (!state.ready && settings.enabled) { showToast('Подождите загрузки обработки'); return; }
+  const useEffects = settings.enabled && settings.intensity > 0;
+  if (!state.ready && useEffects) { showToast('Подождите загрузки обработки'); return; }
   const started = performance.now();
   state.busy = true;
   cancelAnimationFrame(state.previewLoop);
@@ -220,34 +205,17 @@ async function takePhoto() {
   try {
     const original = shotCanvas();
     let output = original;
-    let faceCount = 0;
-    const effects = selectEffects(settings);
-    if (effects.length) {
+    let hasFace = false;
+    if (useEffects) {
       const result = state.landmarker.detectForVideo(original, Math.max(performance.now(), state.lastDetection + 1));
-      const faces = result.faceLandmarks || [];
-      faceCount = faces.length;
-      const selectedFaces = settings.faces === 'one' && faces.length ? [faces[Math.floor(Math.random() * faces.length)]] : faces;
-      if (selectedFaces.length) {
-        const zones = selectedFaces.flatMap((marks) => buildZones(marks, effects, settings.intensity / 100));
-        output = document.createElement('canvas');
-        output.width = original.width; output.height = original.height;
-        const context = output.getContext('2d', { alpha: false });
-        context.drawImage(zones.length ? state.warper.render(original, zones) : original, 0, 0);
-        if (effects.includes('wig') && state.wigImages.length) {
-          for (const marks of selectedFaces) {
-            const wig = state.wigImages[Math.floor(Math.random() * state.wigImages.length)];
-            const box = wigPlacement(marks, output.width, output.height);
-            context.globalAlpha = 0.65 + settings.intensity / 100 * 0.35;
-            context.drawImage(wig, box.x, box.y, box.w, box.h);
-          }
-          context.globalAlpha = 1;
-        }
-      }
+      const { zones, blemish } = buildFaceEffects(result.faceLandmarks ?? [], settings.intensity / 100, settings.faces === 'one');
+      hasFace = zones.length > 0;
+      if (hasFace) output = state.warper.render(original, zones, blemish);
     }
     const blob = await canvasBlob(output);
     await saveCapture({ id: crypto.randomUUID(), created: Date.now(), type: 'photo', blob });
     await refreshGallery();
-    if (effects.length && !faceCount) showToast('Лица не найдены — сохранён обычный снимок');
+    if (useEffects && !hasFace) showToast('Лица не найдены — сохранён обычный снимок');
   } catch (error) {
     console.error('Photo capture failed:', error);
     showToast('Не удалось сохранить снимок');
@@ -534,7 +502,10 @@ function setupCameraControls() {
   flip.addEventListener('pointercancel', () => clearTimeout(state.longPressTimer));
   flip.addEventListener('contextmenu', (e) => e.preventDefault());
   flip.addEventListener('click', (e) => {
-    if (e.detail === 0) { state.facing = state.facing === 'user' ? 'environment' : 'user'; startCamera(); }
+    if (e.detail === 0 && !state.longPressed && state.recorder?.state !== 'recording') {
+      state.facing = state.facing === 'user' ? 'environment' : 'user';
+      startCamera();
+    }
   });
   $('modeStrip').addEventListener('click', (e) => {
     const button = e.target.closest('[data-mode]');
@@ -547,10 +518,11 @@ function setupCameraControls() {
     if ((previous === 'video') !== (state.mode === 'video')) startCamera();
   });
   document.querySelectorAll('[data-zoom]').forEach((button) => button.addEventListener('click', () => {
-    state.zoom = Number(button.dataset.zoom);
+    state.rearZoom = Number(button.dataset.zoom);
     syncControls('[data-zoom]', button, 'active');
     updatePreviewTransform();
   }));
+  $('frontWideButton').addEventListener('click', toggleFrontWide);
   $('gridButton').addEventListener('click', () => {
     const visible = $('gridOverlay').classList.toggle('visible');
     $('gridButton').setAttribute('aria-pressed', String(visible));
@@ -592,9 +564,66 @@ function syncControls(selector, active, className) {
 }
 
 function updatePreviewTransform() {
-  const mirror = state.facing === 'user' ? -1 : 1;
-  const zoom = state.mode === 'video' ? 1 : state.zoom;
+  const front = state.facing === 'user';
+  const mirror = front ? -1 : 1;
+  const zoom = front || state.mode === 'video' ? 1 : state.rearZoom;
   video.style.transform = `scale(${mirror * zoom}, ${zoom})`;
+  $('rearZoom').hidden = front;
+  $('frontZoom').hidden = !front;
+  $('frontWideButton').setAttribute('aria-pressed', String(front && Boolean(state.frontWide)));
+  const fullFrame = front && state.frontWide?.kind === 'full-frame';
+  cameraScreen.classList.toggle('full-camera-frame', fullFrame);
+  $('ratioButton').disabled = fullFrame;
+}
+
+async function toggleFrontWide() {
+  const track = state.stream?.getVideoTracks()[0];
+  if (state.facing !== 'user' || track?.readyState !== 'live' || state.busy) return;
+  cancelCountdown();
+  const button = $('frontWideButton');
+  const wide = state.frontWide;
+  button.disabled = true;
+  try {
+    if (wide?.kind === 'native') {
+      await track.applyConstraints({ ...track.getConstraints(), zoom: { exact: wide.originalZoom } });
+      if (track.readyState === 'live') state.frontWide = null;
+      return;
+    }
+    if (wide) {
+      state.frontWide = null;
+      return;
+    }
+
+    const minimum = track.getCapabilities?.()?.zoom?.min;
+    const originalZoom = track.getSettings?.()?.zoom;
+    if (Number.isFinite(minimum) && Number.isFinite(originalZoom) && minimum < originalZoom - .01) {
+      try {
+        await track.applyConstraints({ ...track.getConstraints(), zoom: { exact: minimum } });
+        if (track.readyState !== 'live') return;
+        if (track.getSettings().zoom < originalZoom - .01) {
+          state.frontWide = { kind: 'native', originalZoom };
+          return;
+        }
+      } catch (error) {
+        console.warn('Wide angle constraint unavailable:', error);
+      }
+    }
+    if (track.readyState !== 'live') return;
+    const bounds = $('previewWrap').getBoundingClientRect();
+    const frameRatio = bounds.width / bounds.height;
+    const sourceRatio = video.videoWidth / video.videoHeight;
+    const hasCrop = Math.min(sourceRatio / frameRatio, frameRatio / sourceRatio) < .985;
+    if (state.mode !== 'video' && hasCrop) {
+      state.frontWide = { kind: 'full-frame' };
+      return;
+    }
+    showToast('Более широкий угол недоступен на этой камере');
+  } catch {
+    showToast('Не удалось изменить угол камеры');
+  } finally {
+    button.disabled = false;
+    updatePreviewTransform();
+  }
 }
 
 function updateCaptureFrame() {
